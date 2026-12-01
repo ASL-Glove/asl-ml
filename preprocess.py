@@ -106,15 +106,68 @@ class Session:
     calib: dict
 
 
-def load_sessions(data_dir: Path | str, cfg: dict) -> list[Session]:
+def measured_rate_hz(df: pd.DataFrame) -> float:
+    """Actual sample rate of a recording, from the board's own timestamps (t_ms).
+    Uses the median gap inside segments, so pauses/undos between segments don't count."""
+    gaps = df.groupby("segment")["t_ms"].diff().dropna()
+    gaps = gaps[gaps > 0]
+    return 1000.0 / float(gaps.median()) if len(gaps) else float("nan")
+
+
+def resample_to_rate(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
+    """Re-time a recording to exactly cfg['sample_rate_hz'] using its t_ms timestamps.
+
+    Why: the model's input is a fixed number of frames (window_frames), so every
+    session must have the same frames-per-second or the same window would cover a
+    different amount of time. Early sessions were streamed at ~33 Hz instead of 50
+    (firmware Serial bottleneck); this makes them line up with 50 Hz sessions.
+
+    Each segment is resampled on its own (never across segments, since undo/pause can
+    leave gaps between them). Analog, accel and gyro are linearly interpolated; the
+    digital contacts take the most recent real reading (they're on/off, never 0.5).
+    """
+    ch = cfg["channels"]
+    step_ms = 1000.0 / cfg["sample_rate_hz"]
+    continuous = ch["analog"] + ch["accel"] + ch["gyro"]
+    parts = []
+    for seg, g in df.groupby("segment", sort=False):
+        g = g.sort_values("t_ms").drop_duplicates("t_ms")
+        t = g["t_ms"].to_numpy(float)
+        if len(t) < 2:
+            continue
+        new_t = np.arange(t[0], t[-1] + 1e-9, step_ms)
+        out = {"t_ms": np.round(new_t).astype(int), "label": g["label"].iloc[0], "segment": seg}
+        for c in continuous:
+            out[c] = np.interp(new_t, t, g[c].to_numpy(float))
+        prev = np.clip(np.searchsorted(t, new_t, side="right") - 1, 0, len(t) - 1)
+        for c in ch["digital"]:
+            out[c] = g[c].to_numpy()[prev]
+        parts.append(pd.DataFrame(out))
+    if not parts:
+        return df.iloc[0:0]
+    return pd.concat(parts, ignore_index=True)[df.columns.tolist()]
+
+
+def load_sessions(data_dir: Path | str, cfg: dict, verbose: bool = True) -> list[Session]:
     sessions = []
+    target = cfg["sample_rate_hz"]
     for rec in sorted(Path(data_dir).glob("*/*/recording.csv")):
         calib_path = rec.parent / "calib.json"
         calib = json.loads(calib_path.read_text()) if calib_path.exists() else default_calib(cfg)
         df = pd.read_csv(rec)
+        if df.empty:
+            if verbose:
+                print(f"  skipping {rec.parent}: no frames")
+            continue
         missing = [c for c in cfg["csv_columns"] + ["label", "segment"] if c not in df.columns]
         if missing:
             raise ValueError(f"{rec}: missing columns {missing}; was it recorded with a different config?")
+        rate = measured_rate_hz(df)
+        if abs(rate - target) > 0.05 * target:   # more than 5% off -> re-time it
+            df = resample_to_rate(df, cfg)
+            if verbose:
+                print(f"  {rec.parent.parent.name}/{rec.parent.name}: recorded at {rate:.1f} Hz, "
+                      f"resampled to {target} Hz")
         sessions.append(Session(rec.parent.parent.name, rec.parent.name, rec.parent, df, calib))
     return sessions
 
