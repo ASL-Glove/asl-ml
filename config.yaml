@@ -43,6 +43,9 @@ motion_classes: [J, Z]
 # Applied in preprocess.py at training time, so changing these never requires re-recording.
 trim_start_s: 0.25
 trim_end_s: 0.10
+# Drop the start of each relax period that directly follows a letter: the hand is
+# still holding the letter's shape, so those frames contradict the letter's label.
+trim_rest_start_s: 0.50
 
 # On-device decision rule (copied into preprocess_config.h).
 confidence_threshold: 0.70   # below this, report "none"

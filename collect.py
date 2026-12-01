@@ -13,6 +13,9 @@ Each session:
      You see the result and can redo it before continuing.
   2. For each letter x reps (shuffled): countdown, hold the sign, then relax.
      The relax period is recorded as the 'none' class.
+  3. Every --none-every signs (and at the start and end), an 8 s "no sign" block:
+     rest, shake out, move naturally... also recorded as 'none'. With --self-paced,
+     the time spent waiting to press Enter is recorded as 'none' too.
 
 Keys while recording (no Enter needed):
     u      undo: throw away the most recent sign and redo it next.
@@ -98,6 +101,15 @@ class Recorder:
         with self._lock:
             self._active = False
             return sum(1 for r in self.rows if r[2] == self._seg)
+
+    def drop_tail(self, segment, seconds):
+        """Remove the last `seconds` of a segment (by the board's timestamps)."""
+        with self._lock:
+            ts = [r[0] for r in self.rows if r[2] == segment]
+            if not ts:
+                return
+            cutoff = max(ts) - seconds * 1000
+            self.rows = [r for r in self.rows if r[2] != segment or r[0] <= cutoff]
 
     def discard(self, segments):
         segs = set(segments)
@@ -249,6 +261,18 @@ class Quit(Exception):
     pass
 
 
+# What to do during a "no sign" block. Rotated so the model sees many different
+# kinds of not-signing, not just "hand relaxing right after a letter".
+NONE_PROMPTS = [
+    "rest your hand in your lap or on the table",
+    "shake your hand out and wiggle your fingers",
+    "move your hand around naturally, like you're talking",
+    "let your arm hang at your side",
+    "raise your hand to signing height, but keep it relaxed (don't sign)",
+    "touch your face or adjust your shirt, then rest",
+]
+
+
 def record_signs(rec, keys, cfg, plan, args):
     """The main loop. `queue` holds the letters still to record; `history` holds the
     kept signs (newest last) so undo can pop them off in reverse order."""
@@ -257,6 +281,8 @@ def record_signs(rec, keys, cfg, plan, args):
     redone = Counter()
     total = len(plan)
     CONTROL = {"u", " ", "q"}
+    none_stats = {"blocks": 0, "idle_waits": 0}
+    signs_since_block = [args.none_every]   # >= none_every -> a block runs before the first sign
 
     def undo_last():
         if not history:
@@ -289,15 +315,64 @@ def record_signs(rec, keys, cfg, plan, args):
         elif key == "q":
             raise Quit
 
+    def none_block():
+        """Record `args.none_block` seconds of deliberately NOT signing, labeled 'none'.
+        Any key interrupts it; the partial block is thrown away and redone after."""
+        prompt = NONE_PROMPTS[none_stats["blocks"] % len(NONE_PROMPTS)]
+        print(f"\n== NO SIGN for {args.none_block:g} s: {prompt} ==")
+        for i in range(2, 0, -1):
+            print(f"\r  Starting in {i}...  ", end="", flush=True)
+            k = keys.wait(1.0, CONTROL)
+            if k:
+                print()
+                handle(k)
+                return False
+        print("\r  Go (don't sign anything)        ", flush=True)
+        seg = rec.start("none")
+        k = keys.wait(args.none_block, CONTROL)
+        rec.stop()
+        if k:
+            rec.discard([seg])
+            print("  (no-sign block interrupted; it will be redone)")
+            handle(k)
+            return False
+        none_stats["blocks"] += 1
+        print("  Done.")
+        return True
+
     try:
-        while queue:
+        while True:
+            if not queue:
+                # All letters done: one last no-sign block, then finish. (If that
+                # block is interrupted by an undo, the undone letter is back in the
+                # queue and the loop simply continues.)
+                if args.none_every > 0 and signs_since_block[0] > 0:
+                    if not none_block():
+                        continue
+                    signs_since_block[0] = 0
+                break
+
+            # --- periodic "no sign" block -----------------------------------
+            if args.none_every > 0 and signs_since_block[0] >= args.none_every:
+                if not none_block():
+                    continue
+                signs_since_block[0] = 0
+
             letter = queue[0]
             print(f"\n[{len(history) + 1}/{total}] Next sign: {letter}")
 
             # --- get ready --------------------------------------------------
             if args.self_paced:
-                print("  Press Enter when ready.  (u = undo, space = pause, q = quit)")
+                # The time spent waiting for Enter is real "not signing" data, so it's
+                # recorded as 'none'. The last second is dropped because that's when
+                # people start forming the next letter.
+                print("  Keep your hand relaxed, then press Enter when ready.  "
+                      "(u = undo, space = pause, q = quit)")
+                idle = rec.start("none")
                 key = keys.wait_forever(CONTROL | {"\n"})
+                rec.stop()
+                rec.drop_tail(idle, 1.0)
+                none_stats["idle_waits"] += 1
                 if key != "\n":
                     handle(key)
                     continue
@@ -336,11 +411,12 @@ def record_signs(rec, keys, cfg, plan, args):
             rec.stop()
             queue.popleft()
             history.append((letter, [seg, rest_seg]))
+            signs_since_block[0] += 1
             if key:
                 handle(key)
     except (Quit, KeyboardInterrupt):
         print("\n\nStopped early; saving everything kept so far.")
-    return history, redone
+    return history, redone, none_stats
 
 
 def main():
@@ -352,8 +428,11 @@ def main():
     ap.add_argument("--letters", nargs="*", help="subset of letters (default: all in config.yaml)")
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--hold", type=float, default=2.5, help="seconds per static sign (+0.5 for J/Z)")
-    ap.add_argument("--rest", type=float, default=1.5, help="seconds of 'none' after each sign")
+    ap.add_argument("--rest", type=float, default=2.0, help="seconds of 'none' after each sign")
     ap.add_argument("--self-paced", action="store_true", help="press Enter to start each sign")
+    ap.add_argument("--none-every", type=int, default=10,
+                    help="record a no-sign block every N signs (0 = never)")
+    ap.add_argument("--none-block", type=float, default=8.0, help="seconds per no-sign block")
     ap.add_argument("--list-ports", action="store_true")
     args = ap.parse_args()
 
@@ -391,7 +470,7 @@ def main():
     print("Hold each sign until it says RELAX.")
     print("Keys: u = undo last sign   space = pause   q = quit and save")
     with Keys() as keys:
-        history, redone = record_signs(rec, keys, cfg, plan, args)
+        history, redone, none_stats = record_signs(rec, keys, cfg, plan, args)
     rec.running = False
 
     # --- save ------------------------------------------------------------------
@@ -408,7 +487,8 @@ def main():
         "recorded": datetime.now().isoformat(timespec="seconds"),
         "port": args.port, "letters": letters, "reps_planned": args.reps,
         "hold_s": args.hold, "rest_s": args.rest, "self_paced": args.self_paced,
-        "kept": dict(kept), "redone": dict(redone), "frames": len(df), "bad_lines": rec.bad_lines,
+        "kept": dict(kept), "redone": dict(redone), "none_every": args.none_every,
+        "none_block_s": args.none_block, "none_stats": none_stats, "frames": len(df), "bad_lines": rec.bad_lines,
         "config": {k: cfg[k] for k in ("sample_rate_hz", "adc_bits", "csv_columns")},
     }, indent=2))
 
@@ -418,6 +498,9 @@ def main():
     short = {l: kept[l] for l in letters if kept[l] < args.reps}
     if short:
         print("Fewer reps than planned:", ", ".join(f"{l} {n}/{args.reps}" for l, n in short.items()))
+    n_none = int((df["label"] == "none").sum()) if len(df) else 0
+    print(f"'none' data: {n_none / cfg['sample_rate_hz']:.0f} s "
+          f"({none_stats['blocks']} no-sign blocks, {none_stats['idle_waits']} idle waits)")
     if redone:
         print("Redone (undo or interrupted):", ", ".join(f"{l} x{n}" for l, n in redone.most_common()))
         print("  Letters redone often may be hard to sign consistently; watch them in the confusion matrix.")

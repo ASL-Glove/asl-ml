@@ -39,6 +39,8 @@ Accuracy on the fake data is meaningless. It only proves the pipeline works.
    - The script first calibrates: you hold your hand open, then make a fist. Then it prompts each letter in random order.
    - Hold each sign until it says **RELAX**.
    - Add `--self-paced` to press Enter before each sign instead of following a timer.
+   - Every 10 signs (and at the start and end) there's an 8 s **NO SIGN** block. Do what it says (rest, shake out, move naturally) **without signing**. These teach the model what "not signing" looks like.
+     With `--self-paced`, keep your hand relaxed while waiting to press Enter; that time is recorded as "not signing" too.
 4. Take the glove off, put it back on, and record `s2`, `s3`, and so on.
    - Training needs **at least 2 sessions**, because one is held out to test on.
    - More sessions and more wearers give a better model.
@@ -51,7 +53,11 @@ Keys while recording (no Enter needed):
 | `space` | Pause / resume |
 | `q` | Quit and save |
 
-Recordings go in `data/`, which is **not** tracked by git. Share recordings with the team outside the repo (for example, a shared drive).
+Recordings go in `data/raw/<wearer>/<session>/` and **are committed to git**, so pull to get everyone's sessions and push to share yours.
+
+- **Use your own name for `--wearer`** (`tom`, `cayden`, ...), never a shared name like `me`. Each person then only ever adds files under their own folder, so recordings never clash.
+- `collect.py` refuses to overwrite an existing session, so just number your sessions `s1`, `s2`, ...
+- `data/synthetic/` and `artifacts/` (trained models and reports) are **not** tracked. They're regenerated locally and would otherwise conflict every time someone trains.
 
 ## Training and exporting
 
