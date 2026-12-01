@@ -51,7 +51,11 @@ Keys while recording (no Enter needed):
 | `space` | Pause / resume |
 | `q` | Quit and save |
 
-Recordings go in `data/`, which is **not** tracked by git. Share recordings with the team outside the repo (for example, a shared drive).
+Recordings go in `data/raw/<wearer>/<session>/` and **are committed to git**, so pull to get everyone's sessions and push to share yours.
+
+- **Use your own name for `--wearer`** (`tom`, `cayden`, ...), never a shared name like `me`. Each person then only ever adds files under their own folder, so recordings never clash.
+- `collect.py` refuses to overwrite an existing session, so just number your sessions `s1`, `s2`, ...
+- `data/synthetic/` and `artifacts/` (trained models and reports) are **not** tracked. They're regenerated locally and would otherwise conflict every time someone trains.
 
 ## Training and exporting
 
