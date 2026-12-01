@@ -1,0 +1,42 @@
+held-out sessions: ['synth_wearer1/session1']
+overall accuracy:            1.000
+letter-only accuracy:        1.000   (windows where a letter was signed)
+accuracy w/ 70% threshold:   1.000   (what the glove would do)
+false-letter rate:           0.000   (resting hand -> letter sent anyway)
+
+most common mix-ups (true -> predicted):
+  (none)
+
+              precision    recall  f1-score   support
+
+        none       1.00      1.00      1.00       312
+           A       1.00      1.00      1.00        16
+           B       1.00      1.00      1.00        16
+           C       1.00      1.00      1.00        16
+           D       1.00      1.00      1.00        16
+           E       1.00      1.00      1.00        16
+           F       1.00      1.00      1.00        16
+           G       1.00      1.00      1.00        16
+           H       1.00      1.00      1.00        16
+           I       1.00      1.00      1.00        16
+           J       1.00      1.00      1.00        24
+           K       1.00      1.00      1.00        16
+           L       1.00      1.00      1.00        16
+           M       1.00      1.00      1.00        16
+           N       1.00      1.00      1.00        16
+           O       1.00      1.00      1.00        16
+           P       1.00      1.00      1.00        16
+           Q       1.00      1.00      1.00        16
+           R       1.00      1.00      1.00        16
+           S       1.00      1.00      1.00        16
+           T       1.00      1.00      1.00        16
+           U       1.00      1.00      1.00        16
+           V       1.00      1.00      1.00        16
+           W       1.00      1.00      1.00        16
+           X       1.00      1.00      1.00        16
+           Y       1.00      1.00      1.00        16
+           Z       1.00      1.00      1.00        24
+
+    accuracy                           1.00       744
+   macro avg       1.00      1.00      1.00       744
+weighted avg       1.00      1.00      1.00       744
