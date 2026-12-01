@@ -428,7 +428,7 @@ def main():
     ap.add_argument("--letters", nargs="*", help="subset of letters (default: all in config.yaml)")
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--hold", type=float, default=2.5, help="seconds per static sign (+0.5 for J/Z)")
-    ap.add_argument("--rest", type=float, default=1.5, help="seconds of 'none' after each sign")
+    ap.add_argument("--rest", type=float, default=2.0, help="seconds of 'none' after each sign")
     ap.add_argument("--self-paced", action="store_true", help="press Enter to start each sign")
     ap.add_argument("--none-every", type=int, default=10,
                     help="record a no-sign block every N signs (0 = never)")

@@ -80,6 +80,10 @@ def make_windows(features: np.ndarray, labels: np.ndarray, segments: np.ndarray,
     rate = cfg["sample_rate_hz"]
     trim_start = int(round(cfg.get("trim_start_s", 0.0) * rate))
     trim_end = int(round(cfg.get("trim_end_s", 0.0) * rate))
+    trim_rest = int(round(cfg.get("trim_rest_start_s", 0.0) * rate))
+    # Label of each segment, so we can tell whether a 'none' segment is the relax
+    # period right after a letter (collect.py always gives it the next segment id).
+    seg_label = {s: labels[np.flatnonzero(segments == s)[0]] for s in np.unique(segments)}
     class_idx = {c: i for i, c in enumerate(cfg["classes"])}
     X, y = [], []
     for seg in np.unique(segments):
@@ -89,6 +93,11 @@ def make_windows(features: np.ndarray, labels: np.ndarray, segments: np.ndarray,
             continue  # letter dropped from config.classes
         if label != "none":
             idx = idx[trim_start:len(idx) - trim_end]
+        elif seg_label.get(seg - 1, "none") != "none":
+            # Relax period right after a letter: for the first moment the hand is
+            # still in the letter's shape, so those frames would teach the model that
+            # "K" and "none" look the same. Drop them.
+            idx = idx[trim_rest:]
         for start in range(0, len(idx) - W + 1, S):
             X.append(features[idx[start:start + W]])
             y.append(class_idx[label])
