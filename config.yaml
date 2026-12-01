@@ -19,14 +19,14 @@ channels:
   accel:   [ax, ay, az]              # g
   gyro:    [gx, gy, gz]              # deg/s
 
-# Which finger each flex channel is on (confirmed 2026-11-18). Labels only: used in
+# Which finger each flex channel is on. Labels only: used in
 # collect.py's calibration printout; the model itself doesn't need them.
 finger_names:
-  a0: pinky
-  a1: ring
+  a0: thumb
+  a1: index
   a2: middle
-  a3: index
-  a6: thumb
+  a3: ring
+  a6: pinky
 
 accel_range_g: 4.0       # BMI270 library default (+/-4 g)
 gyro_range_dps: 2000.0    # BMI270 library default (+/-2000 dps)

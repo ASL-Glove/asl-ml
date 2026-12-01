@@ -78,7 +78,7 @@ Recordings go in `data/`, which is **not** tracked by git. Share recordings with
 
 | Columns | Sensor | Scaled to |
 |---|---|---|
-| `a0 a1 a2 a3 a6` | Flex: pinky, ring, middle, index, thumb | 0–1, using that session's calibration |
+| `a0 a1 a2 a3 a6` | Flex: thumb, index, middle, ring, pinky | 0–1, using that session's calibration |
 | `d2`–`d6` | Contact pads | 0 or 1 |
 | `ax ay az` | Accelerometer, g (hand orientation) | ÷ 4 |
 | `gx gy gz` | Gyroscope, deg/s (hand rotation) | ÷ 2000 |
