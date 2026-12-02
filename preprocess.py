@@ -145,7 +145,9 @@ def resample_to_rate(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
         if len(t) < 2:
             continue
         new_t = np.arange(t[0], t[-1] + 1e-9, step_ms)
-        out = {"t_ms": np.round(new_t).astype(int), "label": g["label"].iloc[0], "segment": seg}
+        out = {"t_ms": np.round(new_t).astype(int), "segment": seg}
+        if "label" in g:
+            out["label"] = g["label"].iloc[0]
         for c in continuous:
             out[c] = np.interp(new_t, t, g[c].to_numpy(float))
         prev = np.clip(np.searchsorted(t, new_t, side="right") - 1, 0, len(t) - 1)

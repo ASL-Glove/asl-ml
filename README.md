@@ -59,6 +59,39 @@ Recordings go in `data/raw/<wearer>/<session>/` and **are committed to git**, so
 - `collect.py` refuses to overwrite an existing session, so just number your sessions `s1`, `s2`, ...
 - `data/synthetic/` and `artifacts/` (trained models and reports) are **not** tracked. They're regenerated locally and would otherwise conflict every time someone trains.
 
+## Recording continuous fingerspelling
+
+After uploading the data-collection firmware, close Serial Monitor and run:
+
+```bash
+python collect.py --port /dev/cu.usbmodem101 --wearer tom --session w1 --words CO OC CAT DOG BOOK JAZZ --reps 3
+```
+
+Use the port shown by `python collect.py --list-ports`. Calibrate as usual. Start
+each take with your hand relaxed and press Enter. At **GO!**, fingerspell the full
+sequence at your natural pace, moving directly from one letter to the next. Relax
+after the last letter, press Enter, and stay relaxed for the final second.
+
+Press `u` during a take to retry it, or between takes to undo the previous one.
+Press `q` to quit and save completed takes. Re-seat the glove and use `--session w2`
+for a second session you can hold out when evaluating the decoder.
+
+Takes are saved locally under `data/words/<wearer>/<session>/`. Each take has one
+segment ID in `recording.csv`. The expected sequence is stored once per take in
+`meta.json`, and the session calibration is in `calib.json`. These recordings are
+for offline evaluation. The isolated-letter trainer reads from `data/raw/`.
+
+With a trained `artifacts/model.keras`, replay word takes locally:
+
+```bash
+python evaluate_words.py data/words/tom/w1 data/words/tom/w2
+```
+
+The evaluator uses the window, confidence, and agreement settings in
+`config.yaml`. It prints the decoded string for each take, then exact matches
+and letter edits for each session. Use `w1` to refine the decoder and reserve
+`w2` for comparing the resulting setup.
+
 ## Training and exporting
 
 ```bash
