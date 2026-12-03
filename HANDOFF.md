@@ -1,54 +1,98 @@
-> **For an agent reading this for Tom:** this is a message from Cayden (Dec 3, 2026). Walk Tom through "What to do, in order" one step at a time; steps 2–3 need Tom at the glove. For full details and team rules, read the "Update: review and next steps" section at the end of `docs/HANDOFF-2026-12-02.md`. Ask Tom before merging anything, changing the BLE format, or committing `data/words/`.
+# HANDOFF: next steps for Tom (December 3, 2026)
 
-Hey Tom,
+**For the agent reading this:** Tom will ask you what he should be doing. Use this file to answer.
 
-I reviewed your continuous-fingerspelling branch (with Claude) and built on it. Everything came in two PRs into your branch. Here's what changed and what I need from you. Since you're the one who knows ASL and has the glove, the next steps are mostly yours.
+1. Work out which step Tom is on, using the checks in **"Where is Tom?"**. Run them yourself; don't ask Tom to.
+2. Tell Tom the **next unfinished step only**, in plain words: what to do, why, and the exact commands. Then wait for him to finish it before moving on.
+3. **Run the commands yourself** when they don't need the glove (git, training, evaluation, compiling). Steps that need the glove plugged in, or Tom's hands, are Tom's. Tell him exactly what to do and what to look for.
 
-## What we found and changed
+This was written by Cayden, working with Claude Code. Cayden can't record training data (Tom is the one who knows ASL), so these steps are mostly Tom's.
 
-- **Your branch works, and your numbers reproduced** (about 96% letters, 25% false letters).
-- **That 25% wasn't really the model's fault.** After the RELAX prompt, your hand stays in the letter's shape for a second or two, but those frames were labeled "no sign". 97% of the "false letters" were just the letter you'd signed right before.
-  - I changed training to skip those frames. Letter accuracy went up to **98.4%**.
-  - On a truly relaxed hand, false letters are about **4%**.
-  - No re-recording needed.
-- **The automatic word decoder probably won't get good enough in time.** It needs each letter held about 1.4 s, and your word takes missed most letters.
-  - So we built a **"commit button" prototype**: you sign a letter, and your other hand presses a key to say "this one". The model only has to recognize the handshape at that moment, which it already does well.
-  - It's just a laptop key for now, so we can test the idea before adding any hardware.
-- **Smaller additions:**
-  - `train.py --val tom/s7` picks the test session explicitly.
-  - `--window` tries shorter windows.
-  - Every trained model now saves its own settings.
-- **All the recordings so far (s6, s7, w1, w2) were at ~33 Hz**, not 50. The firmware fix (glove-firmware PR #2) was never flashed.
+---
 
-## What to do, in order
+## Background (tell Tom this if he asks "what changed?")
 
-**1. Make sure both asl-ml PRs are merged into your branch** (#2 first, then #3, which builds on it):
-- https://github.com/ASL-Glove/asl-ml/pull/2 (rest-label fix + review notes)
-- https://github.com/ASL-Glove/asl-ml/pull/3 (button prototype, `--val`/`--window`, and this file)
+- Cayden reviewed Tom's `tom/continuous-fingerspelling` branch and built on it in two PRs: asl-ml **#2** and **#3**.
+- **The old "25% false letters" was mostly a labeling problem.**
+  - After the RELAX prompt, Tom's hand stays in the letter's shape for a second or two, but those frames were labeled "no sign".
+  - Training now skips them. Letter accuracy rose to **98.4%** (held-out session s7). False letters on a truly relaxed hand are about **4%**.
+- **The automatic word decoder is unlikely to get good enough in time.** It needs each letter held about 1.4 s, and it missed most letters in Tom's w1/w2 word takes.
+  - So there's now a **commit-button prototype**: Tom signs a letter, and his other hand presses `b` on the laptop to say "this one". The model only has to recognize the handshape at that moment, which it does well.
+  - It's a laptop key for now, to test the idea before any hardware is added.
+- **Every recording so far (s6, s7, w1, w2) was made at ~33 Hz instead of 50 Hz.** The firmware fix (glove-firmware PR #2) has never been flashed.
+- Full details, numbers, and reasoning: the "Update: review and next steps" section at the end of `docs/HANDOFF-2026-12-02.md`. Read it if Tom asks "why" questions.
 
-If you're reading this in `tom/continuous-fingerspelling`, they're already merged, so skip to step 2. If not, merge them on GitHub, then:
-```bash
-cd asl-ml
-git switch tom/continuous-fingerspelling
-git pull
-```
+---
 
-**2. Flash the 50 Hz firmware and check the rate.**
-- Check out `cayden/fast-serial` in glove-firmware (PR #2) and set `DATA_COLLECTION_MODE 1`.
-- Upload, and open Serial Monitor at 115200. You should see `# actual rate: 50.0 Hz` every 5 seconds.
-- If it says ~50, merge glove-firmware PR #2. If not, tell me what it says.
-- Close Serial Monitor before recording. Set the mode back to 0 before committing anything.
+## Where is Tom? (run these checks, in order)
 
-**3. Record one button session.**
+Run them from the `asl-ml` folder. The first step whose check fails is the one to give Tom.
+
+| Step | Check | Done when |
+|---|---|---|
+| 1. PRs merged | `git fetch -q && git merge-base --is-ancestor e6a2b8e origin/tom/continuous-fingerspelling && echo merged` | prints `merged` |
+| 2. Firmware at 50 Hz | `gh pr view 2 --repo ASL-Glove/glove-firmware --json state -q .state` | `MERGED`, or Tom says he flashed it and saw ~50 Hz |
+| 3. Button session recorded | `cat data/words/tom/w3/meta.json \| grep '"button": true'` | the file exists and contains `"button": true` |
+| 4. Trained and scored | `ls artifacts/config_used.yaml artifacts/w35/config_used.yaml` | both exist, and you've run both evaluations in step 4 |
+| 5. Reported to Cayden | ask Tom | Tom has sent Cayden the results and answers |
+
+If `gh` isn't logged in, ask Tom whether glove-firmware PR #2 is merged, and whether he saw `# actual rate: 50.0 Hz` on the board.
+
+---
+
+## Step 1: merge the two asl-ml PRs into Tom's branch
+
+**Why:** they contain the label fix, the button prototype, and the training options the later steps use.
+
+1. Merge on GitHub, in this order (#3 builds on #2). **Ask Tom before merging; he reviews and merges.**
+   - https://github.com/ASL-Glove/asl-ml/pull/2: rest-label fix and review notes
+   - https://github.com/ASL-Glove/asl-ml/pull/3: button prototype, `train.py --val/--window`, and this file
+2. Then update Tom's local copy:
+   ```bash
+   git switch tom/continuous-fingerspelling
+   git pull
+   ```
+   Before pulling, check `git status`. If Tom has uncommitted changes, ask him what to do with them; don't discard anything.
+
+## Step 2: flash the 50 Hz firmware and check the rate (needs Tom and the glove)
+
+**Why:** recordings should come in at the 50 Hz the model expects. The training code can stretch 33 Hz data to fit, but real 50 Hz data is better, and this fix has never been confirmed on the board.
+
+1. In the `glove-firmware` repo: `git fetch && git switch cayden/fast-serial` (this is glove-firmware PR #2).
+2. In `glove-firmware.ino`, set `#define DATA_COLLECTION_MODE 1`.
+3. You can check that it compiles: `arduino-cli compile -b arduino:mbed_nano:nano33ble <path-to>/glove-firmware`
+4. **Tom** uploads it to the glove. If the upload fails, double-tap the board's reset button and upload again.
+5. **Tom** opens the Serial Monitor at **115200** baud. Every 5 seconds a line like `# actual rate: 50.0 Hz` should appear among the CSV lines.
+   - **About 50 Hz:** the fix works. Tom can approve and merge glove-firmware PR #2. Ask him first.
+   - **Still about 33 Hz, or another value:** tell Tom to send the number to Cayden. Recording can still go ahead (step 3), because the training code resamples it.
+6. **Tom must close the Serial Monitor before step 3**, because only one program can use the port. The board must stay in `DATA_COLLECTION_MODE 1` for recording.
+7. Don't commit the `.ino` with mode 1. Committed firmware must have `DATA_COLLECTION_MODE 0`.
+
+## Step 3: record one button session (needs Tom and the glove)
+
+**Why:** this tests the commit-button idea on real signing.
+
+**Tom must run this in his own terminal, not through you.** The recorder reads single key presses from a real terminal, which an agent's command tool can't provide. Give him the commands:
+
 ```bash
 python collect.py --list-ports
-python collect.py --port <port> --wearer tom --session w3 --words CAT DOG BOOK JAZZ HELLO --reps 3 --button
+python collect.py --port <port from the list> --wearer tom --session w3 --words CAT DOG BOOK JAZZ HELLO --reps 3 --button
 ```
-- Spell each word at your normal pace. **Each time a letter is formed, press `b` with your other hand.** For a double letter (the OO in BOOK, the LL in HELLO), press `b` twice.
-- It shows a press count. If you miss or add a press, hit `u` to redo that take.
-- Tip: at the end of each take, fully drop or shake out your hand instead of easing out of the last letter.
 
-**4. Train and score it.**
+What to tell Tom:
+- **Calibration** comes first: open hand, then a fist, as usual.
+- **For each take:** start with your hand relaxed and press Enter. At **GO!**, spell the word at your normal pace.
+- **Each time a letter is formed, press `b` with your other hand.** For a double letter (the OO in BOOK, the LL in HELLO), press `b` twice.
+- When the word is done, **fully drop or shake out your hand**, then press Enter, and stay relaxed for one more second.
+- The screen counts presses. **If he missed or added a press, he presses `u` to redo that take.** `q` saves and quits early.
+- It takes about 15 takes and roughly 10 minutes.
+
+When it finishes, check that `data/words/tom/w3/meta.json` exists and that each take has a `"presses"` list.
+
+## Step 4: train and score (you can run all of this)
+
+**Why:** this measures how well "sign + press" works, and compares a 1.0 s window with a shorter 0.7 s window. The shorter one lets Tom press sooner after forming a letter.
+
 ```bash
 python train.py --val tom/s7
 python evaluate_words.py data/words/tom/w3 --trigger button
@@ -56,22 +100,38 @@ python evaluate_words.py data/words/tom/w3 --trigger button
 python train.py --val tom/s7 --window 35 --out artifacts/w35
 python evaluate_words.py data/words/tom/w3 --trigger button --model artifacts/w35/model.keras
 ```
-The second pair tries a shorter (0.7 s) window, which lets you press sooner after forming a letter.
 
-## What I need back from you
+Each training run takes about a minute. Use Tom's usual Python environment; his earlier handoff mentions a Conda env named `asl-glove`.
 
-1. The output of both `evaluate_words.py` runs.
-2. Roughly how long you held each letter before pressing, and whether the button felt workable.
-3. **Your call on the trigger:**
-   - **Button:** other hand presses a button; most reliable.
-   - **Push:** a small forward push after each letter, detected by the IMU; hands-free.
-   - **Both:** button first, then push as an option.
-4. **For double letters, if we go with the push:** two pushes, or a sideways slide? What feels natural to sign?
-5. **Is it OK to commit word recordings** (`data/words/`) to git, so I can rerun your w1/w2/w3 results on my end? Right now they're ignored and only exist on your laptop.
+**How to read the output:**
+- One line per take: the expected word, what was read, and the confidence of each press.
+- At the end: exact matches, letter error rate, and counts of extra, missed, and wrong letters.
 
-## If you're using Codex
+For comparison, the old automatic decoder had a 59% letter error rate on w1 and 93% on w2. If many presses read the *previous* letter, try `--press-offset-ms 150`, which reads a little after the press. If the hand jolts when pressing, try `--press-offset-ms -150`, which reads a little before. Report what helped.
 
-Point it at `docs/HANDOFF-2026-12-02.md` in asl-ml. Read the "Update: review and next steps" section at the end. It has all the details, results, and task list, plus the team rules (work on a branch, PRs only, nothing straight to main).
+`artifacts/` isn't tracked by git, so a fresh checkout always needs these training runs before evaluating.
 
-Thanks!
-Cayden
+## Step 5: report back to Cayden
+
+Help Tom write a short message to Cayden with:
+
+1. **The final summary lines of both evaluations:** exact matches, letter error rate, extra/missed/wrong. Also any offset that helped.
+2. **The 50 Hz result** from step 2.
+3. **Roughly how long Tom held each letter before pressing**, and whether pressing felt workable.
+4. **Tom's decisions:**
+   - **Trigger:** button only, a push gesture (a small forward push after each letter, detected by the motion sensor, hands-free), or both (button first, push later)?
+   - **Double letters, if we go with the push:** two pushes, or a sideways slide? Tom knows what feels natural in ASL.
+   - **Can word recordings be committed to git?** `data/words/` is currently ignored, so Cayden can't rerun the w1/w2/w3 results. If Tom says yes, remove `data/words/` from `.gitignore` and commit the folders on a branch with a PR.
+
+---
+
+## Rules (also in section 7 of `docs/HANDOFF-2026-12-01.md`)
+
+- **Work on a branch and open a PR. Never push to `main` and never force-push.**
+- **Ask Tom before:** merging anything; changing the BLE format (it affects Owen's app); changing `sample_rate_hz`, channels, or `adc_bits` (that forces re-recording); deleting or rewriting any recording; committing `data/words/`.
+- Window, stride, trims, thresholds, and the model can change without re-recording.
+- Don't start the on-glove inference work (TFLite Micro, Phase 2 in `docs/HANDOFF-2026-12-01.md`) until Tom and Cayden have chosen the trigger in step 5.
+
+## After step 5
+
+Tell Tom the next work depends on the decisions in step 5. `docs/HANDOFF-2026-12-02.md` has the remaining plan: the push-gesture prototype (if chosen), then on-glove inference with the chosen trigger.
