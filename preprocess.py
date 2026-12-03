@@ -36,6 +36,24 @@ def load_config(path: Path | str = ROOT / "config.yaml") -> dict:
     return cfg
 
 
+DERIVED_KEYS = ("csv_columns", "num_features", "adc_max")   # recomputed by load_config()
+
+
+def save_config(cfg: dict, path: Path | str) -> None:
+    """Write the settings a model was trained with (train.py saves config_used.yaml
+    next to model.keras), so it can always be evaluated/exported with matching settings."""
+    plain = {k: v for k, v in cfg.items() if k not in DERIVED_KEYS}
+    with open(path, "w") as f:
+        yaml.safe_dump(plain, f, sort_keys=False)
+
+
+def load_model_config(model_dir: Path | str) -> dict:
+    """The config a trained model was built with: model_dir/config_used.yaml if train.py
+    wrote one, otherwise config.yaml (models trained before that file existed)."""
+    used = Path(model_dir) / "config_used.yaml"
+    return load_config(used) if used.exists() else load_config()
+
+
 def default_calib(cfg: dict) -> dict:
     n = len(cfg["channels"]["analog"])
     return {"min": [0.0] * n, "max": [float(cfg["adc_max"])] * n}

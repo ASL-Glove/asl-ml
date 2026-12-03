@@ -25,11 +25,12 @@ train.py prints). It answers two questions:
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 from collections import Counter, defaultdict
 
 import numpy as np
 
-from preprocess import ROOT, frames_to_features, load_config, load_sessions
+from preprocess import ROOT, frames_to_features, load_model_config, load_sessions
 
 NOT_LETTERS = ("none", "_calib")
 BLOCK_SECONDS = 8.0          # collect.py --none-block default
@@ -175,7 +176,7 @@ def main():
 
     import tensorflow as tf     # imported here so --help is instant
 
-    cfg = load_config()
+    cfg = load_model_config(Path(args.model).parent)   # the model's own settings
     matches = [s for s in load_sessions(ROOT / "data" / "raw", cfg, verbose=False)
                if f"{s.wearer}/{s.name}" == args.session]
     if not matches:
