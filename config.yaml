@@ -45,7 +45,14 @@ trim_start_s: 0.25
 trim_end_s: 0.10
 # Drop the start of each relax period that directly follows a letter: the hand is
 # still holding the letter's shape, so those frames contradict the letter's label.
-trim_rest_start_s: 0.50
+# Raised from 0.5 to 2.0 on 2026-12-03: analyze_rest.py showed the hand still looks
+# like the letter well past 0.5 s. With collect.py's default 2.0 s rest, this drops
+# the whole relax period from 'none'.
+trim_rest_start_s: 2.0
+# Also drop the start of the 'none' segment that comes right AFTER that relax period
+# (the idle wait before Enter, or a NO SIGN block). The hand is often still easing
+# out of the letter there too.
+trim_idle_after_rest_s: 1.5
 
 # On-device decision rule (copied into preprocess_config.h).
 confidence_threshold: 0.70   # below this, report "none"
