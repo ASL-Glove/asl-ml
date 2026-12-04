@@ -158,4 +158,6 @@ Help Tom write a short message to Cayden with:
 
 ## After step 5
 
+The whole team plan (who does what, in what order, and when each step counts as done) is in `NEXT_STEPS.md`.
+
 Next, Cayden builds the push detector offline on w4 (`evaluate_words.py --trigger push`) and compares it with the button results on w3. Then the model, the decoder, and the push detector go onto the glove. `docs/HANDOFF-2026-12-02.md` has more background.
