@@ -19,6 +19,9 @@ This was written by Cayden, working with Claude Code. Cayden can't record traini
 - **The automatic word decoder is unlikely to get good enough in time.** It needs each letter held about 1.4 s, and it missed most letters in Tom's w1/w2 word takes.
   - So there's now a **commit-button prototype**: Tom signs a letter, and his other hand presses `b` on the laptop to say "this one". The model only has to recognize the handshape at that moment, which it does well.
   - It's a laptop key for now, to test the idea before any hardware is added.
+- **The likely final design is a push gesture, not a button** (Cayden, Dec 4). After forming a static letter, the signer moves the hand **forward and back**. The glove detects that with the motion sensor and reads the handshape from just *before* the push. Two pushes = a double letter.
+  - **J and Z don't use a push.** Their own movement is the commit, and the model recognizes them directly.
+  - The button test still matters: it shows whether "read the letter at the commit moment" works, before push detection is added.
 - **Every recording so far (s6, s7, w1, w2) was made at ~33 Hz instead of 50 Hz.** The firmware fix (glove-firmware PR #2) has never been flashed.
 - Full details, numbers, and reasoning: the "Update: review and next steps" section at the end of `docs/HANDOFF-2026-12-02.md`. Read it if Tom asks "why" questions.
 
@@ -33,6 +36,7 @@ Run them from the `asl-ml` folder. The first step whose check fails is the one t
 | 1. PRs merged | `git fetch -q && git merge-base --is-ancestor e6a2b8e origin/tom/continuous-fingerspelling && echo merged` | prints `merged` |
 | 2. Firmware at 50 Hz | `gh pr view 2 --repo ASL-Glove/glove-firmware --json state -q .state` | `MERGED`, or Tom says he flashed it and saw ~50 Hz |
 | 3. Button session recorded | `cat data/words/tom/w3/meta.json \| grep '"button": true'` | the file exists and contains `"button": true` |
+| 3b. Push session recorded | `cat data/words/tom/w4/meta.json \| grep '"button": true'` | the file exists and contains `"button": true` |
 | 4. Trained and scored | `ls artifacts/config_used.yaml artifacts/w35/config_used.yaml` | both exist, and you've run both evaluations in step 4 |
 | 5. Reported to Cayden | ask Tom | Tom has sent Cayden the results and answers |
 
@@ -65,6 +69,7 @@ If `gh` isn't logged in, ask Tom whether glove-firmware PR #2 is merged, and whe
 5. **Tom** opens the Serial Monitor at **115200** baud. Every 5 seconds a line like `# actual rate: 50.0 Hz` should appear among the CSV lines.
    - **About 50 Hz:** the fix works. Tom can approve and merge glove-firmware PR #2. Ask him first.
    - **Still about 33 Hz, or another value:** tell Tom to send the number to Cayden. Recording can still go ahead (step 3), because the training code resamples it.
+   - Note: since Dec 2, glove-firmware `main` has Owen's changes, including the sketch renamed to `glove_firmware.ino` and a `Makefile`. GitHub may show PR #2 as conflicting until Cayden updates it. **Flash the `cayden/fast-serial` branch as it is** for this check; the conflict doesn't affect the test.
 6. **Tom must close the Serial Monitor before step 3**, because only one program can use the port. The board must stay in `DATA_COLLECTION_MODE 1` for recording.
 7. Don't commit the `.ino` with mode 1. Committed firmware must have `DATA_COLLECTION_MODE 0`.
 
@@ -88,6 +93,24 @@ What to tell Tom:
 - It takes about 15 takes and roughly 10 minutes.
 
 When it finishes, check that `data/words/tom/w3/meta.json` exists and that each take has a `"presses"` list.
+
+## Step 3b: record one push session (needs Tom and the glove; same sitting as step 3)
+
+**Why:** this is data for building the **push detector**, the likely final design. Cayden and Claude will write the detector and tune it on these takes. Pressing `b` at each push tells us exactly when each push happened, so the detector can be checked against it.
+
+Tom runs this in his own terminal:
+```bash
+python collect.py --port <port> --wearer tom --session w4 --words CAT DOG BOOK JAZZ HELLO --reps 3 --button
+```
+
+What to tell Tom:
+- **After forming each static letter, push your hand forward and back** (small and quick), **and press `b` at the same moment** with your other hand.
+- **Double letters:** two pushes (and two `b` presses).
+- **J and Z: no push and no `b`.** Just sign their normal movement. For the ZZ in JAZZ, trace Z twice.
+- Because J and Z get no press, the press count shown for JAZZ will be **2 for 4 letters**, and that's correct. For the other words, the count should equal the number of letters.
+- Same as before: relax fully at the end of each take, and use `u` to redo a take.
+
+You can't score w4 yet; the push detector doesn't exist. Just check that `data/words/tom/w4/meta.json` exists.
 
 ## Step 4: train and score (you can run all of this)
 
@@ -119,8 +142,9 @@ Help Tom write a short message to Cayden with:
 2. **The 50 Hz result** from step 2.
 3. **Roughly how long Tom held each letter before pressing**, and whether pressing felt workable.
 4. **Tom's decisions:**
-   - **Trigger:** button only, a push gesture (a small forward push after each letter, detected by the motion sensor, hands-free), or both (button first, push later)?
-   - **Double letters, if we go with the push:** two pushes, or a sideways slide? Tom knows what feels natural in ASL.
+   - **Push gesture:** did forward-and-back feel natural and quick enough to use for every letter? Any letters where it felt awkward (for example ones where the hand points down or sideways, like P, Q, G, H)?
+   - **Double letters:** are two pushes OK, or does something else feel more natural in ASL?
+   - **J and Z:** confirm that signing them with no push felt right.
    - **Can word recordings be committed to git?** `data/words/` is currently ignored, so Cayden can't rerun the w1/w2/w3 results. If Tom says yes, remove `data/words/` from `.gitignore` and commit the folders on a branch with a PR.
 
 ---
@@ -130,8 +154,8 @@ Help Tom write a short message to Cayden with:
 - **Work on a branch and open a PR. Never push to `main` and never force-push.**
 - **Ask Tom before:** merging anything; changing the BLE format (it affects Owen's app); changing `sample_rate_hz`, channels, or `adc_bits` (that forces re-recording); deleting or rewriting any recording; committing `data/words/`.
 - Window, stride, trims, thresholds, and the model can change without re-recording.
-- Don't start the on-glove inference work (TFLite Micro, Phase 2 in `docs/HANDOFF-2026-12-01.md`) until Tom and Cayden have chosen the trigger in step 5.
+- The core on-glove work (TFLite Micro library, 50 Hz sampling in normal mode, the C port of the preprocessing; Phase 2 in `docs/HANDOFF-2026-12-01.md`) is needed whatever trigger is chosen, so it can start anytime. Only the commit logic (push or button) waits for step 5. Coordinate with Cayden so the two of you don't both build it.
 
 ## After step 5
 
-Tell Tom the next work depends on the decisions in step 5. `docs/HANDOFF-2026-12-02.md` has the remaining plan: the push-gesture prototype (if chosen), then on-glove inference with the chosen trigger.
+Next, Cayden builds the push detector offline on w4 (`evaluate_words.py --trigger push`) and compares it with the button results on w3. Then the model, the decoder, and the push detector go onto the glove. `docs/HANDOFF-2026-12-02.md` has more background.
