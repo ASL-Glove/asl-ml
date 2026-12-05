@@ -87,12 +87,29 @@ With a trained `artifacts/model.keras`, replay word takes locally:
 python evaluate_words.py data/words/tom/w1 data/words/tom/w2
 ```
 
-The evaluator uses the window, confidence, and agreement settings in
-`config.yaml`. It prints the decoded string for each take, then exact matches
+To try the **commit button** idea without any hardware, add `--button` when
+recording. While spelling, press `b` with your other hand each time a letter is
+formed (twice for a double letter). Then score it with `--trigger button`:
+
+```bash
+python collect.py --port /dev/cu.usbmodem101 --wearer tom --session w3 --words CAT BOOK JAZZ --reps 3 --button
+python evaluate_words.py data/words/tom/w3 --trigger button
+```
+
+The evaluator uses the window, confidence, and agreement settings the model was
+trained with (`config_used.yaml` next to the model, written by `train.py`). It prints the decoded string for each take, then exact matches
 and letter edits for each session. Use `w1` to refine the decoder and reserve
 `w2` for comparing the resulting setup.
 
 ## Training and exporting
+
+Choose the held-out session with `--val` so results stay comparable as sessions are
+added, and try other window lengths with `--window` (no re-recording needed):
+
+```bash
+python train.py --val tom/s7
+python train.py --val tom/s7 --window 35 --out artifacts/w35   # 0.7 s window
+```
 
 ```bash
 .venv/bin/python train.py                  # uses data/raw/

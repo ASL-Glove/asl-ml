@@ -7,6 +7,7 @@ The firmware must be built with DATA_COLLECTION_MODE set to 1.
     python collect.py --port /dev/cu.usbmodem14101 --wearer cayden --session s1 --self-paced
     python collect.py --port /dev/cu.usbmodem14101 --wearer cayden --session s1 --letters A B C --reps 3
     python collect.py --port /dev/cu.usbmodem14101 --wearer tom --session w1 --words CO OC CAT BOOK JAZZ --reps 3
+    python collect.py --port /dev/cu.usbmodem14101 --wearer tom --session w3 --words CAT BOOK --reps 3 --button
     python collect.py --port fake --wearer test --session s0      # no glove: synthetic stream
 
 Each session:
@@ -117,6 +118,12 @@ class Recorder:
         segs = set(segments)
         with self._lock:
             self.rows = [r for r in self.rows if r[2] not in segs]
+
+    def last_t_ms(self):
+        """The board timestamp (t_ms) of the newest recorded frame, or None. Used to
+        stamp button presses on the glove's own clock, so they line up with the data."""
+        with self._lock:
+            return self.rows[-1][0] if self.rows else None
 
     def frames(self, segment):
         with self._lock:
@@ -421,8 +428,13 @@ def record_signs(rec, keys, cfg, plan, args):
     return history, redone, none_stats
 
 
-def record_words(rec, keys, plan):
-    """Capture each word as one segment with relaxed frames on both ends."""
+def record_words(rec, keys, plan, button=False):
+    """Capture each word as one segment with relaxed frames on both ends.
+
+    button=True (collect.py --button) prototypes the "commit button" idea without any
+    hardware: while spelling, the signer presses `b` with the other hand each time a
+    letter is formed. Each press is saved as the glove's t_ms in the take's "presses"
+    list in meta.json, and evaluate_words.py --trigger button reads the letter there."""
     queue = deque(plan)
     takes = []
     control = {"\n", "u", "q"}
@@ -445,17 +457,38 @@ def record_words(rec, keys, plan):
             active = rec.start("_word")
             print("  Stay relaxed until GO!", flush=True)
             key = keys.wait(1, {"u", "q"})
+            presses = []
             if key is None:
-                print(f"  {word} -- GO! Spell continuously. Relax, then press Enter to finish.", flush=True)
-                key = keys.wait_forever(control)
+                if button:
+                    print(f"  {word} -- GO! Press b each time a letter is formed. "
+                          "Relax, then press Enter to finish.", flush=True)
+                else:
+                    print(f"  {word} -- GO! Spell continuously. Relax, then press Enter to finish.", flush=True)
+                while True:
+                    key = keys.wait_forever(control | {"b"} if button else control)
+                    if key != "b":
+                        break
+                    t = rec.last_t_ms()
+                    if t is not None:
+                        presses.append(t)
+                    print(f"\r  presses: {len(presses)}/{len(word)}  ", end="", flush=True)
+                if presses:
+                    print()
                 if key == "\n":
                     print("  Stay relaxed for one more second.", flush=True)
                     key = keys.wait(1, {"u", "q"})
             frames = rec.stop()
             if key is None and frames:
-                takes.append({"segment": active, "expected": word, "frames": frames})
+                take = {"segment": active, "expected": word, "frames": frames}
+                if button:
+                    take["presses"] = presses
+                takes.append(take)
                 queue.popleft()
-                print(f"  Kept {word} ({frames} frames).")
+                extra = f", {len(presses)} presses" if button else ""
+                print(f"  Kept {word} ({frames} frames{extra}).")
+                if button and len(presses) != len(word):
+                    print(f"  Note: {len(presses)} presses for {len(word)} letters. "
+                          "Press u to redo it if that wasn't intended.")
             else:
                 rec.discard([active])
                 print("  Discarded this take.")
@@ -480,6 +513,9 @@ def main():
     prompts = ap.add_mutually_exclusive_group()
     prompts.add_argument("--letters", nargs="*", help="subset of letters (default: all in config.yaml)")
     prompts.add_argument("--words", nargs="+", help="continuous sequences for offline evaluation; Enter starts and ends each take")
+    ap.add_argument("--button", action="store_true",
+                    help="word mode only: press b with your other hand each time a letter is formed "
+                         "(prototype of a commit button; see evaluate_words.py --trigger button)")
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--hold", type=float, default=2.5, help="seconds per static sign (+0.5 for J/Z)")
     ap.add_argument("--rest", type=float, default=2.0, help="seconds of 'none' after each sign")
@@ -510,6 +546,8 @@ def main():
     if unknown:
         sys.exit(f"Letters not in config.yaml classes: {sorted(unknown)}")
     words = [word.upper() for word in args.words] if args.words else []
+    if args.button and not args.words:
+        ap.error("--button only works with --words")
     if args.words:
         if args.reps < 1:
             ap.error("--reps must be positive in word mode")
@@ -531,9 +569,12 @@ def main():
     if words:
         print(f"\n== Recording {len(plan)} continuous takes ==")
         print("Go directly from one letter to the next at your usual pace.")
+        if args.button:
+            print("Button mode: press b with your other hand each time a letter is formed")
+            print("(twice for a double letter, e.g. the OO in BOOK).")
         print("While recording, u discards the current take and q saves completed takes and quits.")
         with Keys() as keys:
-            takes = record_words(rec, keys, plan)
+            takes = record_words(rec, keys, plan, button=args.button)
     else:
         pace = "press Enter before each sign" if args.self_paced else f"{args.hold:g} s per sign"
         print(f"\n== Recording {len(plan)} signs ({len(letters)} letters x {args.reps}, {pace}) ==")
@@ -560,7 +601,7 @@ def main():
         (out / "meta.json").write_text(json.dumps({
             "mode": "words", "wearer": args.wearer, "session": args.session,
             "recorded": datetime.now().isoformat(timespec="seconds"), "port": args.port,
-            "words": words, "reps_planned": args.reps, "takes": takes,
+            "words": words, "reps_planned": args.reps, "button": args.button, "takes": takes,
             "frames": len(df), "bad_lines": rec.bad_lines,
             "config": {k: cfg[k] for k in ("sample_rate_hz", "adc_bits", "csv_columns")},
         }, indent=2))

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from preprocess import ROOT, emit_header, load_config
+from preprocess import ROOT, emit_header, load_model_config
 
 FLASH_BUDGET_KB = 600   # free flash after BLE (see NOTES.md)
 
@@ -43,8 +43,10 @@ def main():
 
     import tensorflow as tf
 
-    cfg = load_config()
     art = Path(args.artifacts)
+    # The settings this model was trained with (config_used.yaml from train.py), so the
+    # firmware header always matches the model, e.g. after train.py --window 25.
+    cfg = load_model_config(art)
     model = tf.keras.models.load_model(art / "model.keras")
     rep = np.load(art / "rep_data.npy")
 

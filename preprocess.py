@@ -36,6 +36,24 @@ def load_config(path: Path | str = ROOT / "config.yaml") -> dict:
     return cfg
 
 
+DERIVED_KEYS = ("csv_columns", "num_features", "adc_max")   # recomputed by load_config()
+
+
+def save_config(cfg: dict, path: Path | str) -> None:
+    """Write the settings a model was trained with (train.py saves config_used.yaml
+    next to model.keras), so it can always be evaluated/exported with matching settings."""
+    plain = {k: v for k, v in cfg.items() if k not in DERIVED_KEYS}
+    with open(path, "w") as f:
+        yaml.safe_dump(plain, f, sort_keys=False)
+
+
+def load_model_config(model_dir: Path | str) -> dict:
+    """The config a trained model was built with: model_dir/config_used.yaml if train.py
+    wrote one, otherwise config.yaml (models trained before that file existed)."""
+    used = Path(model_dir) / "config_used.yaml"
+    return load_config(used) if used.exists() else load_config()
+
+
 def default_calib(cfg: dict) -> dict:
     n = len(cfg["channels"]["analog"])
     return {"min": [0.0] * n, "max": [float(cfg["adc_max"])] * n}
@@ -72,19 +90,32 @@ def make_windows(features: np.ndarray, labels: np.ndarray, segments: np.ndarray,
     Letter segments are trimmed first (config trim_start_s / trim_end_s): right after
     "GO!" the hand is still moving INTO the sign, and at the end it may start relaxing
     early. Those frames are labeled as the letter but don't look like it, so we drop
-    them. 'none' segments are not trimmed: transitions are exactly what 'none' should
-    contain. Trimming happens here (not at recording time), so it can be changed later
-    without re-recording.
+    them.
+
+    Some 'none' segments are trimmed too, because the signer's hand often keeps the
+    letter's shape for a while after the RELAX prompt (see analyze_rest.py):
+      - the relax period right after a letter loses its first trim_rest_start_s;
+      - the 'none' segment after that (idle wait or NO SIGN block) loses its first
+        trim_idle_after_rest_s.
+    Other 'none' segments are kept whole. Trimming happens here (not at recording
+    time), so it can be changed later without re-recording.
     """
     W, S = cfg["window_frames"], cfg["stride_frames"]
     rate = cfg["sample_rate_hz"]
     trim_start = int(round(cfg.get("trim_start_s", 0.0) * rate))
     trim_end = int(round(cfg.get("trim_end_s", 0.0) * rate))
     trim_rest = int(round(cfg.get("trim_rest_start_s", 0.0) * rate))
+    trim_after_rest = int(round(cfg.get("trim_idle_after_rest_s", 0.0) * rate))
     # Label of each segment, so we can tell whether a 'none' segment is the relax
     # period right after a letter (collect.py always gives it the next segment id).
     seg_label = {s: labels[np.flatnonzero(segments == s)[0]] for s in np.unique(segments)}
     class_idx = {c: i for i, c in enumerate(cfg["classes"])}
+
+    def is_letter(s):
+        """True if segment id s exists and is a real letter (not 'none', '_calib', or a
+        deleted id)."""
+        return seg_label.get(s, "none") in class_idx and seg_label.get(s) != "none"
+
     X, y = [], []
     for seg in np.unique(segments):
         idx = np.flatnonzero(segments == seg)
@@ -93,11 +124,18 @@ def make_windows(features: np.ndarray, labels: np.ndarray, segments: np.ndarray,
             continue  # letter dropped from config.classes
         if label != "none":
             idx = idx[trim_start:len(idx) - trim_end]
-        elif seg_label.get(seg - 1, "none") != "none":
+        elif is_letter(seg - 1):
             # Relax period right after a letter: for the first moment the hand is
             # still in the letter's shape, so those frames would teach the model that
             # "K" and "none" look the same. Drop them.
             idx = idx[trim_rest:]
+        elif is_letter(seg - 2):
+            # The 'none' segment right after that relax period (segment ids go
+            # letter, rest = letter + 1, this = letter + 2): the idle wait before
+            # Enter, or a NO SIGN block. The hand is often still leaving the letter's
+            # shape at its start, so drop that too. (An undone sign removes both the
+            # letter and its rest, so this never trims after a deleted attempt.)
+            idx = idx[trim_after_rest:]
         for start in range(0, len(idx) - W + 1, S):
             X.append(features[idx[start:start + W]])
             y.append(class_idx[label])

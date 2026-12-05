@@ -2,6 +2,8 @@
 
     python train.py --data data/synthetic    # fake data from synth.py (plumbing test)
     python train.py --data data/raw          # real recordings from collect.py
+    python train.py --val tom/s7             # choose the held-out session yourself
+    python train.py --val tom/s7 --window 25 --out artifacts/w25   # try a 0.5 s window
 
 Where this fits:
     laptop:  recordings -> preprocess.py -> [THIS FILE: train float model] -> export.py -> int8 .tflite
@@ -26,18 +28,30 @@ from pathlib import Path
 
 import numpy as np
 
-from preprocess import ROOT, load_config, load_sessions, session_windows
+from preprocess import ROOT, load_config, load_sessions, save_config, session_windows
 
 
-def split_sessions(sessions, val_fraction, rng):
+def split_sessions(sessions, val_fraction, rng, val_names=None):
     """Hold out whole SESSIONS for validation, never random windows.
     Windows from the same session overlap and look nearly identical, so a random split
-    would report fake-high accuracy. A held-out session behaves like putting the glove on again."""
+    would report fake-high accuracy. A held-out session behaves like putting the glove on again.
+
+    val_names: e.g. ["tom/s7"] to choose the held-out sessions yourself (train.py --val).
+    Without it, sessions are picked at random (seeded), which changes whenever a new
+    session is added, so results from different days stop being comparable."""
     keys = sorted({(s.wearer, s.name) for s in sessions})
     if len(keys) < 2:
         raise SystemExit("Need at least 2 sessions so one can be held out for validation.")
-    n_val = max(1, round(len(keys) * val_fraction))
-    val = {keys[i] for i in rng.permutation(len(keys))[:n_val]}
+    if val_names:
+        val = {tuple(name.split("/", 1)) for name in val_names}
+        unknown = val - set(keys)
+        if unknown:
+            raise SystemExit(f"--val sessions not found: {sorted('/'.join(k) for k in unknown)}")
+        if val == set(keys):
+            raise SystemExit("--val can't hold out every session; nothing would be left to train on.")
+    else:
+        n_val = max(1, round(len(keys) * val_fraction))
+        val = {keys[i] for i in rng.permutation(len(keys))[:n_val]}
     return ([s for s in sessions if (s.wearer, s.name) not in val],
             [s for s in sessions if (s.wearer, s.name) in val])
 
@@ -126,9 +140,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", default=str(ROOT / "data" / "raw"))
     ap.add_argument("--out", default=str(ROOT / "artifacts"))
+    ap.add_argument("--val", nargs="+", metavar="WEARER/SESSION",
+                    help="held-out session(s), e.g. --val tom/s7 (default: random, seeded)")
+    ap.add_argument("--window", type=int, metavar="FRAMES",
+                    help="try a different window_frames without editing config.yaml "
+                         "(e.g. 25 = 0.5 s at 50 Hz). Use with --out so models don't overwrite each other.")
     args = ap.parse_args()
 
     cfg = load_config()
+    if args.window:
+        cfg["window_frames"] = args.window
     rng = np.random.default_rng(cfg["train"]["seed"])
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -136,7 +157,7 @@ def main():
     sessions = load_sessions(args.data, cfg)
     if not sessions:
         raise SystemExit(f"No sessions found under {args.data} (expected <wearer>/<session>/recording.csv)")
-    train_s, val_s = split_sessions(sessions, cfg["train"]["val_fraction"], rng)
+    train_s, val_s = split_sessions(sessions, cfg["train"]["val_fraction"], rng, args.val)
     print("train sessions:", [f"{s.wearer}/{s.name}" for s in train_s])
     print("val sessions:  ", [f"{s.wearer}/{s.name}" for s in val_s])
 
@@ -219,7 +240,11 @@ def main():
     # these through the model to see the typical range of values at every layer,
     # which it needs to choose good int8 scales (the "representative dataset").
     np.save(out / "rep_data.npy", Xtr[rng.permutation(len(Xtr))[:500]])
-    print(f"saved {out / 'model.keras'} and {out / 'rep_data.npy'}")
+    # config_used.yaml: the exact settings this model was trained with (including a
+    # --window override). evaluate_words.py, analyze_rest.py and export.py read it, so
+    # a model is never evaluated or exported with mismatched settings.
+    save_config(cfg, out / "config_used.yaml")
+    print(f"saved {out / 'model.keras'}, {out / 'rep_data.npy'} and {out / 'config_used.yaml'}")
 
     # ======================= STEP 4: EVALUATION =======================
     # Everything here uses ONLY the held-out session(s): data the model never
@@ -277,6 +302,7 @@ def main():
 
     summary = (
         f"held-out sessions: {[f'{s.wearer}/{s.name}' for s in val_s]}\n"
+        f"window: {cfg['window_frames']} frames ({cfg['window_frames'] / cfg['sample_rate_hz']:.2f} s)\n"
         f"overall accuracy:            {acc:.3f}\n"
         f"letter-only accuracy:        {letter_acc:.3f}   (windows where a letter was signed)\n"
         f"accuracy w/ {thr:.0%} threshold:   {acc_thr:.3f}   (what the glove would do)\n"
