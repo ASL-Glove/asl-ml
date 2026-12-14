@@ -28,6 +28,19 @@ finger_names:
   a3: ring
   a6: pinky
 
+# A flex reading below this many raw counts is a wire losing contact, not a bend
+# (the index sensor did this in s9; real readings are ~1500+). Such readings are
+# skipped during calibration and replaced by the finger's last good reading.
+# Must match DROPOUT_RAW in the firmware's glove_features.h. 0 = off.
+dropout_raw: 500
+
+# Pads to treat as never touching, in training AND on the glove (firmware IGNORE_PAD
+# in glove_inference.cpp must list the same pads). Empty = use every pad.
+# Note: d3 was dead in s8, s9 (broken wire; it only ever fired during N on the old
+# glove). Those sessions are still used; with d3 enabled they teach the model that
+# N can also show up without d3.
+ignore_pads: []
+
 accel_range_g: 4.0       # BMI270 library default (+/-4 g)
 gyro_range_dps: 2000.0    # BMI270 library default (+/-2000 dps)
 

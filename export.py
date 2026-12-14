@@ -88,7 +88,15 @@ def main():
     print(f"int8 model: {kb:.1f} KB  ({kb / FLASH_BUDGET_KB:.1%} of ~{FLASH_BUDGET_KB} KB flash budget)")
     print(f"input quantization: scale={in_scale:.6f} zero_point={in_zp}")
     print(f"int8 vs float agreement on {len(sample)} windows: {agree / len(sample):.1%}")
-    print(f"wrote {fw}/model_data.h and preprocess_config.h  -> copy into Code/Firmware/glove-firmware/")
+    print(f"wrote {fw}/model_data.h and preprocess_config.h  -> copy into Code/Firmware/glove_firmware/")
+    # The firmware keeps its own list of ignored pads (IGNORE_PAD in glove_inference.cpp).
+    # It must match what this model was trained with, or the glove feeds the model pad
+    # values it never saw (e.g. d3 always 0 while the model learned d3 = 1 means N).
+    ignored = cfg.get("ignore_pads") or []
+    flags = ", ".join("true" if p in ignored else "false" for p in cfg["channels"]["digital"])
+    print(f"model trained with ignore_pads = {ignored or 'none'}. In glove_inference.cpp set:\n"
+          f"  static const bool IGNORE_PAD[NUM_DIGITAL] = {{{flags}}};  "
+          f"// {', '.join(cfg['channels']['digital'])}")
 
 
 if __name__ == "__main__":

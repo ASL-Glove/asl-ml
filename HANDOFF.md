@@ -1,5 +1,7 @@
 # HANDOFF: next steps for Tom (December 3, 2026)
 
+> **Update, December 14:** the current task is recording more letter sessions on the finished glove. Follow **`RECORDING.md`** instead of the steps below. Everything below is older background.
+
 **For the agent reading this:** Tom will ask you what he should be doing. Use this file to answer.
 
 1. Work out which step Tom is on, using the checks in **"Where is Tom?"**. Run them yourself; don't ask Tom to.
