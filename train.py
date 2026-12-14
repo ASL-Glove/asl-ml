@@ -4,6 +4,8 @@
     python train.py --data data/raw          # real recordings from collect.py
     python train.py --val tom/s7             # choose the held-out session yourself
     python train.py --val tom/s7 --window 25 --out artifacts/w25   # try a 0.5 s window
+    python train.py --sessions tom/s8 tom/s9 tom/s10 --val tom/s10 --window 25 --out artifacts/final_w25
+                                             # only some sessions (e.g. the rebuilt glove's)
 
 Where this fits:
     laptop:  recordings -> preprocess.py -> [THIS FILE: train float model] -> export.py -> int8 .tflite
@@ -145,6 +147,9 @@ def main():
     ap.add_argument("--window", type=int, metavar="FRAMES",
                     help="try a different window_frames without editing config.yaml "
                          "(e.g. 25 = 0.5 s at 50 Hz). Use with --out so models don't overwrite each other.")
+    ap.add_argument("--sessions", nargs="+", metavar="WEARER/SESSION",
+                    help="use ONLY these sessions (train + val), e.g. --sessions tom/s8 tom/s9 tom/s10. "
+                         "Wildcards work if quoted: 'tom/s1?'. Default: every session under --data.")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -157,6 +162,16 @@ def main():
     sessions = load_sessions(args.data, cfg)
     if not sessions:
         raise SystemExit(f"No sessions found under {args.data} (expected <wearer>/<session>/recording.csv)")
+    if args.sessions:
+        # Keep only the sessions the user named. Useful when the glove hardware changed:
+        # recordings from the old build have different sensor readings for the same sign,
+        # so mixing them in can teach the model the wrong thing.
+        from fnmatch import fnmatch
+        for pattern in args.sessions:
+            if not any(fnmatch(f"{s.wearer}/{s.name}", pattern) for s in sessions):
+                raise SystemExit(f"--sessions {pattern}: no matching session under {args.data}")
+        sessions = [s for s in sessions
+                    if any(fnmatch(f"{s.wearer}/{s.name}", p) for p in args.sessions)]
     train_s, val_s = split_sessions(sessions, cfg["train"]["val_fraction"], rng, args.val)
     print("train sessions:", [f"{s.wearer}/{s.name}" for s in train_s])
     print("val sessions:  ", [f"{s.wearer}/{s.name}" for s in val_s])
