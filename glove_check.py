@@ -10,7 +10,7 @@ Run from inside Code/ML/asl-ml (so it can import preprocess.py and find artifact
   Step 1, sensors only (no model):
     .venv/bin/python glove_check.py sensors
   Step 2, live letter predictions with the current trained model:
-    .venv/bin/python glove_check.py model [--model artifacts]
+    .venv/bin/python glove_check.py model [--model artifacts/next_w25]
 
 Ctrl+C to stop either mode.
 """
@@ -98,7 +98,7 @@ def sensors_mode(frames, ser, cfg):
     lo, hi = np.array(calib["min"]), np.array(calib["max"])
     names = [n[:5] for n in cfg["finger_names"].values()]
     print("\nLive view. Bend each finger alone, touch each pad, tilt/rotate the hand.")
-    print("flex: 0% = open, 100% = fist | pads: 1 = touching | acc in g | gyro in deg/s\n")
+    print("flex: 100% = straight, 0% = fully bent | pads: 1 = touching | acc in g | gyro in deg/s\n")
     rate_t, rate_n = time.time(), 0
     hz = 0.0
     for f in frames:
@@ -128,7 +128,8 @@ def model_mode(frames, ser, model_dir: Path):
     calib = calibrate(frames, ser, cfg)
     print(f"\nSign letters and hold each ~2 s. Window {win_ms / 1000:.1f} s, "
           f"threshold {thr:.2f}, needs {agree} agreeing predictions.")
-    print("Left = raw top guess, right = what the glove would send.\n")
+    print("Top 3 guesses -> what the glove would send | pads touching | "
+          "flex % (thumb index middle ring pinky)\n")
 
     buf = deque()                            # raw frames from the last window + margin
     recent = deque(maxlen=agree)
@@ -164,7 +165,12 @@ def model_mode(frames, ser, model_dir: Path):
             sent = recent[0]
         top3 = np.argsort(probs)[::-1][:3]
         top_s = "  ".join(f"{classes[j]:>4s} {probs[j]:.2f}" for j in top3)
-        print(f"\rtop: {top_s}   ->  glove sends: {sent:>4s}   ", end="", flush=True)
+        # Show the sensors next to the guess, so a wrong letter can be traced to a pad or
+        # finger: pads that touched at any point in this window, and the latest flex %
+        # (thumb index middle ring pinky; 100 = straight, 0 = fully bent).
+        pads = " ".join(COLS[i] for i in range(6, 11) if raw[:, i].any()) or "none"
+        flex = " ".join(f"{100 * v:3.0f}" for v in x[0, -1, :5])
+        print(f"\r{top_s} -> {sent:>4s} | pads: {pads:<14s} | flex%: {flex}  ", end="", flush=True)
 
 
 def main():

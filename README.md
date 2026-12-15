@@ -39,6 +39,7 @@ Accuracy on the fake data is meaningless. It only proves the pipeline works.
    - The script first calibrates: you hold your hand open, then make a fist. Then it prompts each letter in random order.
    - Hold each sign until it says **RELAX**.
    - Add `--self-paced` to press Enter before each sign instead of following a timer.
+   - Or add `--auto-advance` to go hands-free: it shows the next letter, waits 1.5 s (`--auto-advance 3` waits 3 s), then counts down. Undo, pause and quit work the same.
    - Every 10 signs (and at the start and end) there's an 8 s **NO SIGN** block. Do what it says (rest, shake out, move naturally) **without signing**. These teach the model what "not signing" looks like.
      With `--self-paced`, keep your hand relaxed while waiting to press Enter; that time is recorded as "not signing" too.
 4. Take the glove off, put it back on, and record `s2`, `s3`, and so on.
