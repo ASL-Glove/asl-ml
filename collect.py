@@ -6,6 +6,8 @@ The firmware must be built with DATA_COLLECTION_MODE set to 1.
     python collect.py --port /dev/cu.usbmodem14101 --wearer cayden --session s1
     python collect.py --port /dev/cu.usbmodem14101 --wearer cayden --session s1 --self-paced
     python collect.py --port /dev/cu.usbmodem14101 --wearer cayden --session s1 --letters A B C --reps 3
+    python collect.py --port /dev/cu.usbmodem14101 --wearer tom --session w1 --words CO OC CAT BOOK JAZZ --reps 3
+    python collect.py --port /dev/cu.usbmodem14101 --wearer tom --session w3 --words CAT BOOK --reps 3 --button
     python collect.py --port fake --wearer test --session s0      # no glove: synthetic stream
 
 Each session:
@@ -23,6 +25,7 @@ Keys while recording (no Enter needed):
     space  pause / resume (a sign in progress is discarded and redone after resuming)
     q      quit and save everything kept so far (Ctrl+C also works)
     Enter  (only with --self-paced) start the next sign when you're ready
+           (use --auto-advance instead to move on automatically, no Enter needed)
 
 Output: data/raw/<wearer>/<session>/recording.csv + calib.json + meta.json
 """
@@ -37,6 +40,7 @@ import threading
 import time
 from collections import Counter, deque
 from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -115,6 +119,12 @@ class Recorder:
         segs = set(segments)
         with self._lock:
             self.rows = [r for r in self.rows if r[2] not in segs]
+
+    def last_t_ms(self):
+        """The board timestamp (t_ms) of the newest recorded frame, or None. Used to
+        stamp button presses on the glove's own clock, so they line up with the data."""
+        with self._lock:
+            return self.rows[-1][0] if self.rows else None
 
     def frames(self, segment):
         with self._lock:
@@ -362,18 +372,24 @@ def record_signs(rec, keys, cfg, plan, args):
             print(f"\n[{len(history) + 1}/{total}] Next sign: {letter}")
 
             # --- get ready --------------------------------------------------
-            if args.self_paced:
-                # The time spent waiting for Enter is real "not signing" data, so it's
+            if args.self_paced or args.auto_advance is not None:
+                # Show the letter, then wait: for Enter (--self-paced) or for a fixed
+                # time (--auto-advance). Everything else is the same in both modes.
+                # The time spent waiting is real "not signing" data, so it's
                 # recorded as 'none'. The last second is dropped because that's when
                 # people start forming the next letter.
-                print("  Keep your hand relaxed, then press Enter when ready.  "
-                      "(u = undo, space = pause, q = quit)")
                 idle = rec.start("none")
-                key = keys.wait_forever(CONTROL | {"\n"})
+                if args.auto_advance is not None:
+                    print("  Get ready...  (u = undo, space = pause, q = quit)")
+                    key = keys.wait(args.auto_advance, CONTROL)     # None = time is up
+                else:
+                    print("  Keep your hand relaxed, then press Enter when ready.  "
+                          "(u = undo, space = pause, q = quit)")
+                    key = keys.wait_forever(CONTROL | {"\n"})
                 rec.stop()
                 rec.drop_tail(idle, 1.0)
                 none_stats["idle_waits"] += 1
-                if key != "\n":
+                if key in CONTROL:
                     handle(key)
                     continue
             key = None
@@ -419,17 +435,104 @@ def record_signs(rec, keys, cfg, plan, args):
     return history, redone, none_stats
 
 
+def record_words(rec, keys, plan, button=False):
+    """Capture each word as one segment with relaxed frames on both ends.
+
+    button=True (collect.py --button) prototypes the "commit button" idea without any
+    hardware: while spelling, the signer presses `b` with the other hand each time a
+    letter is formed. Each press is saved as the glove's t_ms in the take's "presses"
+    list in meta.json, and evaluate_words.py --trigger button reads the letter there."""
+    queue = deque(plan)
+    takes = []
+    control = {"\n", "u", "q"}
+    active = None
+    try:
+        while queue:
+            word = queue[0]
+            print(f"\n[{len(takes) + 1}/{len(plan)}] Next sequence: {word}")
+            print("  Start relaxed. Enter = start, u = undo previous take, q = save and quit", flush=True)
+            key = keys.wait_forever(control)
+            if key == "q":
+                break
+            if key == "u":
+                if takes:
+                    undone = takes.pop()
+                    rec.discard([undone["segment"]])
+                    queue.appendleft(undone["expected"])
+                continue
+
+            active = rec.start("_word")
+            print("  Stay relaxed until GO!", flush=True)
+            key = keys.wait(1, {"u", "q"})
+            presses = []
+            if key is None:
+                if button:
+                    print(f"  {word} -- GO! Press b each time a letter is formed. "
+                          "Relax, then press Enter to finish.", flush=True)
+                else:
+                    print(f"  {word} -- GO! Spell continuously. Relax, then press Enter to finish.", flush=True)
+                while True:
+                    key = keys.wait_forever(control | {"b"} if button else control)
+                    if key != "b":
+                        break
+                    t = rec.last_t_ms()
+                    if t is not None:
+                        presses.append(t)
+                    print(f"\r  presses: {len(presses)}/{len(word)}  ", end="", flush=True)
+                if presses:
+                    print()
+                if key == "\n":
+                    print("  Stay relaxed for one more second.", flush=True)
+                    key = keys.wait(1, {"u", "q"})
+            frames = rec.stop()
+            if key is None and frames:
+                take = {"segment": active, "expected": word, "frames": frames}
+                if button:
+                    take["presses"] = presses
+                takes.append(take)
+                queue.popleft()
+                extra = f", {len(presses)} presses" if button else ""
+                print(f"  Kept {word} ({frames} frames{extra}).")
+                if button and len(presses) != len(word):
+                    print(f"  Note: {len(presses)} presses for {len(word)} letters. "
+                          "Press u to redo it if that wasn't intended.")
+            else:
+                rec.discard([active])
+                print("  Discarded this take.")
+            active = None
+            if key == "q":
+                break
+    except KeyboardInterrupt:
+        print("\nStopped early; saving completed takes.")
+    finally:
+        if active is not None:
+            rec.stop()
+            rec.discard([active])
+    return takes
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", help="serial port, or 'fake' for a synthetic stream")
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--wearer")
     ap.add_argument("--session")
-    ap.add_argument("--letters", nargs="*", help="subset of letters (default: all in config.yaml)")
+    prompts = ap.add_mutually_exclusive_group()
+    prompts.add_argument("--letters", nargs="*", help="subset of letters (default: all in config.yaml)")
+    prompts.add_argument("--words", nargs="+", help="continuous sequences for offline evaluation; Enter starts and ends each take")
+    ap.add_argument("--button", action="store_true",
+                    help="word mode only: press b with your other hand each time a letter is formed "
+                         "(prototype of a commit button; see evaluate_words.py --trigger button)")
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--hold", type=float, default=2.5, help="seconds per static sign (+0.5 for J/Z)")
     ap.add_argument("--rest", type=float, default=2.0, help="seconds of 'none' after each sign")
-    ap.add_argument("--self-paced", action="store_true", help="press Enter to start each sign")
+    pacing = ap.add_mutually_exclusive_group()
+    pacing.add_argument("--self-paced", action="store_true", help="press Enter to start each sign")
+    # 1.5 s is about how long Tom waited before pressing Enter in s10-s11c, so the
+    # total time between signs (2 s relax + 1.5 s + 2 s countdown) stays about the same.
+    pacing.add_argument("--auto-advance", type=float, nargs="?", const=1.5, metavar="SECONDS",
+                        help="hands-free: show the next letter, wait SECONDS (default 1.5), then "
+                             "count down automatically instead of waiting for Enter")
     ap.add_argument("--none-every", type=int, default=10,
                     help="record a no-sign block every N signs (0 = never)")
     ap.add_argument("--none-block", type=float, default=8.0, help="seconds per no-sign block")
@@ -445,13 +548,24 @@ def main():
         ap.error("--port, --wearer and --session are required")
 
     cfg = load_config()
-    out = ROOT / "data" / "raw" / args.wearer / args.session
+    if args.words and any(Path(part).name != part or part in {".", "..", ""} or "\\" in part
+                          for part in (args.wearer, args.session)):
+        ap.error("--wearer and --session must be single folder names in word mode")
+    out = ROOT / "data" / ("words" if args.words else "raw") / args.wearer / args.session
     if out.exists() and any(out.iterdir()):
         sys.exit(f"{out} already exists; pick a new --session name so nothing is overwritten.")
     letters = args.letters or [c for c in cfg["classes"] if c != "none"]
     unknown = set(letters) - set(cfg["classes"])
     if unknown:
         sys.exit(f"Letters not in config.yaml classes: {sorted(unknown)}")
+    words = [word.upper() for word in args.words] if args.words else []
+    if args.button and not args.words:
+        ap.error("--button only works with --words")
+    if args.words:
+        if args.reps < 1:
+            ap.error("--reps must be positive in word mode")
+        if any(not word or set(word) - (set(cfg["classes"]) - {"none"}) for word in words):
+            ap.error("--words must contain only letters supported by config.yaml")
 
     src = FakeSource(cfg) if args.port == "fake" else SerialSource(args.port, args.baud)
     rec = Recorder(src, cfg)
@@ -463,30 +577,60 @@ def main():
     print("Put the glove on.")
     calib = calibrate(rec, cfg)
 
-    plan = [c for c in letters for _ in range(args.reps)]
+    plan = [prompt for prompt in (words or letters) for _ in range(args.reps)]
     random.shuffle(plan)
-    pace = "press Enter before each sign" if args.self_paced else f"{args.hold:g} s per sign"
-    print(f"\n== Recording {len(plan)} signs ({len(letters)} letters x {args.reps}, {pace}) ==")
-    print("Hold each sign until it says RELAX.")
-    print("Keys: u = undo last sign   space = pause   q = quit and save")
-    with Keys() as keys:
-        history, redone, none_stats = record_signs(rec, keys, cfg, plan, args)
+    if words:
+        print(f"\n== Recording {len(plan)} continuous takes ==")
+        print("Go directly from one letter to the next at your usual pace.")
+        if args.button:
+            print("Button mode: press b with your other hand each time a letter is formed")
+            print("(twice for a double letter, e.g. the OO in BOOK).")
+        print("While recording, u discards the current take and q saves completed takes and quits.")
+        with Keys() as keys:
+            takes = record_words(rec, keys, plan, button=args.button)
+    else:
+        if args.auto_advance is not None:
+            pace = f"automatic, {args.auto_advance:g} s to get ready before each countdown"
+        else:
+            pace = "press Enter before each sign" if args.self_paced else f"{args.hold:g} s per sign"
+        print(f"\n== Recording {len(plan)} signs ({len(letters)} letters x {args.reps}, {pace}) ==")
+        print("Hold each sign until it says RELAX.")
+        print("Keys: u = undo last sign   space = pause   q = quit and save")
+        with Keys() as keys:
+            history, redone, none_stats = record_signs(rec, keys, cfg, plan, args)
     rec.running = False
 
     # --- save ------------------------------------------------------------------
+    if words and not takes:
+        print("No completed takes to save.")
+        return
     cols = ["t_ms", "label", "segment"] + cfg["csv_columns"]
     df = pd.DataFrame(rec.rows, columns=cols)
     for c in cfg["channels"]["analog"] + cfg["channels"]["digital"]:
         df[c] = df[c].astype(int)
+    if words:
+        df = df.drop(columns="label")
     out.mkdir(parents=True, exist_ok=True)
     df.to_csv(out / "recording.csv", index=False)
     (out / "calib.json").write_text(json.dumps(calib, indent=2))
+    if words:
+        (out / "meta.json").write_text(json.dumps({
+            "mode": "words", "wearer": args.wearer, "session": args.session,
+            "recorded": datetime.now().isoformat(timespec="seconds"), "port": args.port,
+            "words": words, "reps_planned": args.reps, "button": args.button, "takes": takes,
+            "frames": len(df), "bad_lines": rec.bad_lines,
+            "config": {k: cfg[k] for k in ("sample_rate_hz", "adc_bits", "csv_columns")},
+        }, indent=2))
+        print(f"\nSaved {len(df)} frames to {out}")
+        print(f"Takes kept: {len(takes)}/{len(plan)}")
+        return
     kept = Counter(letter for letter, _ in history)
     (out / "meta.json").write_text(json.dumps({
         "wearer": args.wearer, "session": args.session,
         "recorded": datetime.now().isoformat(timespec="seconds"),
         "port": args.port, "letters": letters, "reps_planned": args.reps,
         "hold_s": args.hold, "rest_s": args.rest, "self_paced": args.self_paced,
+        "auto_advance_s": args.auto_advance,
         "kept": dict(kept), "redone": dict(redone), "none_every": args.none_every,
         "none_block_s": args.none_block, "none_stats": none_stats, "frames": len(df), "bad_lines": rec.bad_lines,
         "config": {k: cfg[k] for k in ("sample_rate_hz", "adc_bits", "csv_columns")},

@@ -28,6 +28,19 @@ finger_names:
   a3: ring
   a6: pinky
 
+# A flex reading below this many raw counts is a wire losing contact, not a bend
+# (the index sensor did this in s9; real readings are ~1500+). Such readings are
+# skipped during calibration and replaced by the finger's last good reading.
+# Must match DROPOUT_RAW in the firmware's glove_features.h. 0 = off.
+dropout_raw: 500
+
+# Pads to treat as never touching, in training AND on the glove (firmware IGNORE_PAD
+# in glove_inference.cpp must list the same pads). Empty = use every pad.
+# Note: d3 was dead in s8, s9 (broken wire; it only ever fired during N on the old
+# glove). Those sessions are still used; with d3 enabled they teach the model that
+# N can also show up without d3.
+ignore_pads: []
+
 accel_range_g: 4.0       # BMI270 library default (+/-4 g)
 gyro_range_dps: 2000.0    # BMI270 library default (+/-2000 dps)
 
@@ -45,12 +58,22 @@ trim_start_s: 0.25
 trim_end_s: 0.10
 # Drop the start of each relax period that directly follows a letter: the hand is
 # still holding the letter's shape, so those frames contradict the letter's label.
-trim_rest_start_s: 0.50
+# Raised from 0.5 to 2.0 on 2026-12-03: analyze_rest.py showed the hand still looks
+# like the letter well past 0.5 s. With collect.py's default 2.0 s rest, this drops
+# the whole relax period from 'none'.
+trim_rest_start_s: 2.0
+# Also drop the start of the 'none' segment that comes right AFTER that relax period
+# (the idle wait before Enter, or a NO SIGN block). The hand is often still easing
+# out of the letter there too.
+trim_idle_after_rest_s: 1.5
 
 # On-device decision rule (copied into preprocess_config.h).
-confidence_threshold: 0.70   # below this, report "none"
+# Guessing twice as often sends letters ~0.2 s sooner; the stricter threshold keeps the
+# extra guesses from sending more wrong letters. On s12: 10 / 3 / 0.70 -> 1.13 s, 94.5%
+# right; 5 / 3 / 0.95 -> 0.93 s, 96.2% right. If hard letters stop appearing, try 0.85.
+confidence_threshold: 0.95   # below this, report "none"
 agreement_windows: 3         # same letter N predictions in a row before sending over BLE
-inference_every_frames: 10   # run the model every 10 frames (5 Hz)
+inference_every_frames: 5    # run the model every 5 frames (10 Hz)
 
 # Training
 train:
