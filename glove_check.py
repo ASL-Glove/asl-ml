@@ -141,9 +141,9 @@ def model_mode(frames, ser, model_dir: Path):
         # Keep slightly more than one window of board time in the buffer.
         while buf and buf[-1][0] - buf[0][0] > win_ms + 200:
             buf.popleft()
-        # Predict every stride (10 frames at 50 Hz = 0.2 s).
+        # Predict as often as the glove does (inference_every_frames).
         now = time.time()
-        if now - last_pred_t < cfg["stride_frames"] / rate or buf[-1][0] - buf[0][0] < win_ms:
+        if now - last_pred_t < cfg["inference_every_frames"] / rate or buf[-1][0] - buf[0][0] < win_ms:
             continue
         last_pred_t = now
         # Resample the last 1 s to exactly 50 Hz, the same way preprocess.resample_to_rate does

@@ -68,9 +68,12 @@ trim_rest_start_s: 2.0
 trim_idle_after_rest_s: 1.5
 
 # On-device decision rule (copied into preprocess_config.h).
-confidence_threshold: 0.70   # below this, report "none"
+# Guessing twice as often sends letters ~0.2 s sooner; the stricter threshold keeps the
+# extra guesses from sending more wrong letters. On s12: 10 / 3 / 0.70 -> 1.13 s, 94.5%
+# right; 5 / 3 / 0.95 -> 0.93 s, 96.2% right. If hard letters stop appearing, try 0.85.
+confidence_threshold: 0.95   # below this, report "none"
 agreement_windows: 3         # same letter N predictions in a row before sending over BLE
-inference_every_frames: 10   # run the model every 10 frames (5 Hz)
+inference_every_frames: 5    # run the model every 5 frames (10 Hz)
 
 # Training
 train:
