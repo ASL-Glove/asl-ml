@@ -5,7 +5,8 @@ one, change the other and regenerate preprocess_config.h with export.py.
 
 Per-frame feature vector (NUM_FEATURES = 16 with the default config):
     analog  : clip((raw - calib_min) / (calib_max - calib_min), 0, 1)
-    digital : 0.0 or 1.0
+              (a raw reading below dropout_raw is first replaced by the last good one)
+    digital : 0.0 or 1.0   (pads in ignore_pads are always 0)
     accel   : clip(g / accel_range_g, -1, 1)
     gyro    : clip(dps / gyro_range_dps, -1, 1)
 
@@ -63,21 +64,56 @@ def calib_from_frames(raw_analog: np.ndarray, cfg: dict) -> dict:
     """Min/max per analog channel from open-hand + fist frames (shape [N, n_analog]).
 
     Uses the 2nd/98th percentiles so a single noisy sample doesn't stretch the range.
+    Readings below cfg['dropout_raw'] are skipped first: a near-zero reading means a
+    flex wire lost contact for a moment (seen on the index sensor in s9), not a real
+    bend, and one dropout during calibration skews that finger for the whole session.
+    Same rule as calibFromReadings() in the firmware's glove_features.h.
     """
-    lo = np.percentile(raw_analog, 2, axis=0)
-    hi = np.percentile(raw_analog, 98, axis=0)
+    raw_analog = np.asarray(raw_analog, dtype=float)
+    dropout = cfg.get("dropout_raw", 0)
+    lo, hi = [], []
+    for col in raw_analog.T:                 # one finger at a time
+        good = col[col >= dropout]
+        if len(good) < 10:                   # almost all dropouts: keep everything
+            good = col                       # (the small span below will flag it)
+        lo.append(np.percentile(good, 2))
+        hi.append(np.percentile(good, 98))
+    lo, hi = np.array(lo), np.array(hi)
     # Guard against a dead/unwired channel (zero span would divide by zero).
     span = np.maximum(hi - lo, 1.0)
     return {"min": lo.round(1).tolist(), "max": (lo + span).round(1).tolist()}
 
 
+def hold_dropouts(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
+    """Replace flex dropouts (raw reading below cfg['dropout_raw']) with that finger's
+    last good reading, like the firmware does live (glove_inference.cpp, lastGoodAnalog).
+
+    Without this, training sees "finger suddenly fully open" for a few frames whenever
+    a wire flickers, but the glove never feeds the model those values. A dropout at the
+    very start of a recording takes the first good reading after it instead.
+    Returns the same DataFrame when there's nothing to fix, otherwise a copy.
+    """
+    dropout = cfg.get("dropout_raw", 0)      # 0 = off (models trained before 12-14)
+    cols = cfg["channels"]["analog"]
+    if not dropout or not (df[cols] < dropout).to_numpy().any():
+        return df
+    df = df.copy()
+    df[cols] = df[cols].astype(float).mask(df[cols] < dropout).ffill().bfill()
+    return df
+
+
 def frames_to_features(df: pd.DataFrame, calib: dict, cfg: dict) -> np.ndarray:
     ch = cfg["channels"]
+    df = hold_dropouts(df, cfg)
     a = df[ch["analog"]].to_numpy(np.float32)
     lo = np.asarray(calib["min"], np.float32)
     hi = np.asarray(calib["max"], np.float32)
     a = np.clip((a - lo) / np.maximum(hi - lo, 1.0), 0.0, 1.0)
-    d = df[ch["digital"]].to_numpy(np.float32)
+    d = df[ch["digital"]].to_numpy(np.float32, copy=True)
+    # Pads listed in config ignore_pads are always 0 ("not touching"), e.g. a pad whose
+    # wire was broken in some sessions. The firmware's IGNORE_PAD must list the same pads.
+    for pad in cfg.get("ignore_pads") or []:
+        d[:, ch["digital"].index(pad)] = 0.0
     acc = np.clip(df[ch["accel"]].to_numpy(np.float32) / cfg["accel_range_g"], -1.0, 1.0)
     gyr = np.clip(df[ch["gyro"]].to_numpy(np.float32) / cfg["gyro_range_dps"], -1.0, 1.0)
     return np.concatenate([a, d, acc, gyr], axis=1)
@@ -174,6 +210,9 @@ def resample_to_rate(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     digital contacts take the most recent real reading (they're on/off, never 0.5).
     """
     ch = cfg["channels"]
+    # Fix flex dropouts BEFORE interpolating: otherwise a 0 reading gets blended with
+    # its neighbors into values that look like a real half-bent finger.
+    df = hold_dropouts(df, cfg)
     step_ms = 1000.0 / cfg["sample_rate_hz"]
     continuous = ch["analog"] + ch["accel"] + ch["gyro"]
     parts = []

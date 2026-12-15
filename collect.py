@@ -25,6 +25,7 @@ Keys while recording (no Enter needed):
     space  pause / resume (a sign in progress is discarded and redone after resuming)
     q      quit and save everything kept so far (Ctrl+C also works)
     Enter  (only with --self-paced) start the next sign when you're ready
+           (use --auto-advance instead to move on automatically, no Enter needed)
 
 Output: data/raw/<wearer>/<session>/recording.csv + calib.json + meta.json
 """
@@ -371,18 +372,24 @@ def record_signs(rec, keys, cfg, plan, args):
             print(f"\n[{len(history) + 1}/{total}] Next sign: {letter}")
 
             # --- get ready --------------------------------------------------
-            if args.self_paced:
-                # The time spent waiting for Enter is real "not signing" data, so it's
+            if args.self_paced or args.auto_advance is not None:
+                # Show the letter, then wait: for Enter (--self-paced) or for a fixed
+                # time (--auto-advance). Everything else is the same in both modes.
+                # The time spent waiting is real "not signing" data, so it's
                 # recorded as 'none'. The last second is dropped because that's when
                 # people start forming the next letter.
-                print("  Keep your hand relaxed, then press Enter when ready.  "
-                      "(u = undo, space = pause, q = quit)")
                 idle = rec.start("none")
-                key = keys.wait_forever(CONTROL | {"\n"})
+                if args.auto_advance is not None:
+                    print("  Get ready...  (u = undo, space = pause, q = quit)")
+                    key = keys.wait(args.auto_advance, CONTROL)     # None = time is up
+                else:
+                    print("  Keep your hand relaxed, then press Enter when ready.  "
+                          "(u = undo, space = pause, q = quit)")
+                    key = keys.wait_forever(CONTROL | {"\n"})
                 rec.stop()
                 rec.drop_tail(idle, 1.0)
                 none_stats["idle_waits"] += 1
-                if key != "\n":
+                if key in CONTROL:
                     handle(key)
                     continue
             key = None
@@ -519,7 +526,13 @@ def main():
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--hold", type=float, default=2.5, help="seconds per static sign (+0.5 for J/Z)")
     ap.add_argument("--rest", type=float, default=2.0, help="seconds of 'none' after each sign")
-    ap.add_argument("--self-paced", action="store_true", help="press Enter to start each sign")
+    pacing = ap.add_mutually_exclusive_group()
+    pacing.add_argument("--self-paced", action="store_true", help="press Enter to start each sign")
+    # 1.5 s is about how long Tom waited before pressing Enter in s10-s11c, so the
+    # total time between signs (2 s relax + 1.5 s + 2 s countdown) stays about the same.
+    pacing.add_argument("--auto-advance", type=float, nargs="?", const=1.5, metavar="SECONDS",
+                        help="hands-free: show the next letter, wait SECONDS (default 1.5), then "
+                             "count down automatically instead of waiting for Enter")
     ap.add_argument("--none-every", type=int, default=10,
                     help="record a no-sign block every N signs (0 = never)")
     ap.add_argument("--none-block", type=float, default=8.0, help="seconds per no-sign block")
@@ -576,7 +589,10 @@ def main():
         with Keys() as keys:
             takes = record_words(rec, keys, plan, button=args.button)
     else:
-        pace = "press Enter before each sign" if args.self_paced else f"{args.hold:g} s per sign"
+        if args.auto_advance is not None:
+            pace = f"automatic, {args.auto_advance:g} s to get ready before each countdown"
+        else:
+            pace = "press Enter before each sign" if args.self_paced else f"{args.hold:g} s per sign"
         print(f"\n== Recording {len(plan)} signs ({len(letters)} letters x {args.reps}, {pace}) ==")
         print("Hold each sign until it says RELAX.")
         print("Keys: u = undo last sign   space = pause   q = quit and save")
@@ -614,6 +630,7 @@ def main():
         "recorded": datetime.now().isoformat(timespec="seconds"),
         "port": args.port, "letters": letters, "reps_planned": args.reps,
         "hold_s": args.hold, "rest_s": args.rest, "self_paced": args.self_paced,
+        "auto_advance_s": args.auto_advance,
         "kept": dict(kept), "redone": dict(redone), "none_every": args.none_every,
         "none_block_s": args.none_block, "none_stats": none_stats, "frames": len(df), "bad_lines": rec.bad_lines,
         "config": {k: cfg[k] for k in ("sample_rate_hz", "adc_bits", "csv_columns")},

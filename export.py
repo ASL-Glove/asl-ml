@@ -60,7 +60,24 @@ def main():
     conv.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS_INT8]
     conv.inference_input_type = tf.int8
     conv.inference_output_type = tf.int8
+    # IMPORTANT: use ONE scale per Dense layer, not one per row. Newer TensorFlow versions
+    # default to one per row, but the glove's library (Chirale_TensorFLowLite 2.0.0) ignores
+    # the extra scales. The model then still works on a laptop but gives wrong answers on the
+    # glove (12-14: A and R were 0% right on the board, 100% and 90% on the Mac).
+    conv._experimental_disable_per_channel_quantization_for_dense_layers = True
     tflite = conv.convert()
+
+    # The laptop check below can't catch that problem, so refuse to export if it comes back
+    # (e.g. after a TensorFlow update renames the option above).
+    check = tf.lite.Interpreter(model_content=tflite)
+    check.allocate_tensors()
+    tensors = {t["index"]: t for t in check.get_tensor_details()}
+    for op in check._get_ops_details():
+        if op["op_name"] == "FULLY_CONNECTED":
+            scales = tensors[op["inputs"][1]]["quantization_parameters"]["scales"]
+            if len(scales) > 1:
+                raise SystemExit("A Dense layer has per-row scales, which the glove's library "
+                                 "doesn't support. Not exporting; see the comment in export.py.")
     (art / "model.tflite").write_bytes(tflite)
 
     # Sanity check: int8 model agrees with the float model on the representative set.
@@ -88,7 +105,15 @@ def main():
     print(f"int8 model: {kb:.1f} KB  ({kb / FLASH_BUDGET_KB:.1%} of ~{FLASH_BUDGET_KB} KB flash budget)")
     print(f"input quantization: scale={in_scale:.6f} zero_point={in_zp}")
     print(f"int8 vs float agreement on {len(sample)} windows: {agree / len(sample):.1%}")
-    print(f"wrote {fw}/model_data.h and preprocess_config.h  -> copy into Code/Firmware/glove-firmware/")
+    print(f"wrote {fw}/model_data.h and preprocess_config.h  -> copy into Code/Firmware/glove_firmware/")
+    # The firmware keeps its own list of ignored pads (IGNORE_PAD in glove_inference.cpp).
+    # It must match what this model was trained with, or the glove feeds the model pad
+    # values it never saw (e.g. d3 always 0 while the model learned d3 = 1 means N).
+    ignored = cfg.get("ignore_pads") or []
+    flags = ", ".join("true" if p in ignored else "false" for p in cfg["channels"]["digital"])
+    print(f"model trained with ignore_pads = {ignored or 'none'}. In glove_inference.cpp set:\n"
+          f"  static const bool IGNORE_PAD[NUM_DIGITAL] = {{{flags}}};  "
+          f"// {', '.join(cfg['channels']['digital'])}")
 
 
 if __name__ == "__main__":
